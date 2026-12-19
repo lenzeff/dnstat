@@ -1,0 +1,171 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify formatting
+        run: test -z "$(gofmt -l .)"
+
+      - name: Verify dependencies
+        run: go mod verify
+
+      - name: Build
+        run: go build -o dnstat .
+
+      - name: CLI behavior checks
+        run: |
+          set -o pipefail
+          # -json emits parseable JSON
+          ./dnstat -servers 'udp://127.0.0.1:9' -queries 1 -timeout 1s -json \
+            | python3 -c 'import json, sys; data = json.load(sys.stdin); assert isinstance(data, list) and len(data) == 1, len(data)'
+          # -csv: header and rows have the same column count
+          ./dnstat -servers 'udp://127.0.0.1:9' -queries 1 -timeout 1s -csv \
+            | python3 -c 'import csv, sys; rows = list(csv.reader(sys.stdin)); assert len(rows) == 2, len(rows); assert all(len(r) == len(rows[0]) for r in rows)'
+          # -summary applies the row limit (skipped if the live server is unreachable)
+          out=$(./dnstat -servers 'udp://9.9.9.9,tcp://9.9.9.9' -queries 1 -timeout 5s -summary 1)
+          if printf '%s\n' "$out" | grep -q '────'; then
+            test "$(printf '%s\n' "$out" | awk 'f{print} /────/{f=1}' | grep -c '9.9.9.9')" -eq 1
+          fi
+          # -summary with no successful queries
+          out=$(./dnstat -servers 'udp://127.0.0.1:9' -queries 1 -timeout 1s -summary 2)
+          grep -q 'No query completed successfully' <<<"$out"
+          # DoH URL keeps %XX escapes and the query string as-is
+          ./dnstat -servers 'https://dns.example/dns%2Dquery?token=a%2Fb' -queries 1 -timeout 1s -json > /dev/null
+          # invalid URIs are rejected with a warning, not dropped silently
+          out=$(./dnstat -servers 'https://user:pass@dns.example/dns-query,udp://dns.example/path,tcp://dns.example:bad' -queries 1 -timeout 1s 2>&1 || true)
+          grep -q 'credentials are not allowed' <<<"$out"
+          grep -q 'unexpected path, query, or fragment' <<<"$out"
+          grep -q 'invalid port' <<<"$out"
+
+      - name: Run vet
+        run: go vet ./...
+
+      - name: Help
+        run: ./dnstat -help
+
+      - name: Flag validation
+        run: ./dnstat -summary -1 -servers 'udp://1.1.1.1' 2>&1 | grep -q 'must not be negative'
+
+      - name: Live DNS run (table + summary)
+        run: |
+          ./dnstat \
+            -servers 'udp://9.9.9.9,tcp://9.9.9.9,tls://9.9.9.9,https://dns.quad9.net/dns-query,h3://cloudflare-dns.com/dns-query,quic://dns.quad9.net' \
+            -domains 'example.com' \
+            -types A,AAAA,MX,CNAME,TXT,NS,SOA,PTR,SRV \
+            -queries 3 \
+            -warmup 1 \
+            -timeout 5s \
+            -handshake-timeout 5s \
+            -concurrency 1 \
+            -summary 6
+
+      - name: Live DNS run (CSV)
+        run: |
+          set -o pipefail
+          ./dnstat \
+            -servers 'udp://9.9.9.9,tcp://9.9.9.9,tls://9.9.9.9,https://dns.quad9.net/dns-query,h3://cloudflare-dns.com/dns-query,quic://dns.quad9.net' \
+            -domains 'example.com' \
+            -types A,AAAA,MX,CNAME,TXT,NS,SOA,PTR,SRV \
+            -queries 3 \
+            -warmup 1 \
+            -timeout 5s \
+            -handshake-timeout 5s \
+            -concurrency 1 \
+            -csv \
+            | python3 -c 'import csv, sys; rows = list(csv.reader(sys.stdin)); assert len(rows) == 55, len(rows); assert all(len(r) == len(rows[0]) for r in rows)'
+
+      - name: Live DNS run (JSON)
+        run: |
+          set -o pipefail
+          ./dnstat \
+            -servers 'udp://9.9.9.9,tcp://9.9.9.9,tls://9.9.9.9,https://dns.quad9.net/dns-query,h3://cloudflare-dns.com/dns-query,quic://dns.quad9.net' \
+            -domains 'example.com' \
+            -types A,AAAA,MX,CNAME,TXT,NS,SOA,PTR,SRV \
+            -queries 3 \
+            -warmup 1 \
+            -timeout 5s \
+            -handshake-timeout 5s \
+            -concurrency 1 \
+            -json \
+            | python3 -c 'import json, sys; data = json.load(sys.stdin); assert isinstance(data, list) and len(data) == 54, len(data)'
+
+  build:
+    name: Build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build binaries
+        run: |
+          build() {
+            CGO_ENABLED=0 GOOS=$1 GOARCH=$2 go build -trimpath -ldflags='-s -w' -o "dnstat-$1-$2${3:-}" .
+          }
+          build darwin amd64
+          build darwin arm64
+          build linux 386
+          build linux amd64
+          build linux arm
+          build linux arm64
+          build windows 386 .exe
+          build windows amd64 .exe
+          build windows arm64 .exe
+          build openbsd 386
+          build openbsd amd64
+          build openbsd arm
+          build openbsd arm64
+          build openbsd ppc64
+          build openbsd riscv64
+          ls -l dnstat-*
+          file dnstat-*
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ github.event.head_commit.message }}
+          body: ${{ github.event.head_commit.message }}
+          files: |
+            dnstat-darwin-amd64
+            dnstat-darwin-arm64
+            dnstat-linux-386
+            dnstat-linux-amd64
+            dnstat-linux-arm
+            dnstat-linux-arm64
+            dnstat-windows-386.exe
+            dnstat-windows-amd64.exe
+            dnstat-windows-arm64.exe
+            dnstat-openbsd-386
+            dnstat-openbsd-amd64
+            dnstat-openbsd-arm
+            dnstat-openbsd-arm64
+            dnstat-openbsd-ppc64
+            dnstat-openbsd-riscv64
