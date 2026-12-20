@@ -138,6 +138,24 @@ jobs:
           build linux amd64
           build linux arm
           build linux arm64
+          build linux loong64
+          build linux mips
+          build linux mipsle
+          build linux mips64
+          build linux mips64le
+          build linux ppc64
+          build linux ppc64le
+          build linux riscv64
+          build linux s390x
+          build freebsd 386
+          build freebsd amd64
+          build freebsd arm
+          build freebsd arm64
+          build freebsd riscv64
+          build netbsd 386
+          build netbsd amd64
+          build netbsd arm
+          build netbsd arm64
           build windows 386 .exe
           build windows amd64 .exe
           build windows arm64 .exe
@@ -161,6 +179,24 @@ jobs:
             dnstat-linux-amd64
             dnstat-linux-arm
             dnstat-linux-arm64
+            dnstat-linux-loong64
+            dnstat-linux-mips
+            dnstat-linux-mipsle
+            dnstat-linux-mips64
+            dnstat-linux-mips64le
+            dnstat-linux-ppc64
+            dnstat-linux-ppc64le
+            dnstat-linux-riscv64
+            dnstat-linux-s390x
+            dnstat-freebsd-386
+            dnstat-freebsd-amd64
+            dnstat-freebsd-arm
+            dnstat-freebsd-arm64
+            dnstat-freebsd-riscv64
+            dnstat-netbsd-386
+            dnstat-netbsd-amd64
+            dnstat-netbsd-arm
+            dnstat-netbsd-arm64
             dnstat-windows-386.exe
             dnstat-windows-amd64.exe
             dnstat-windows-arm64.exe
